@@ -26,10 +26,10 @@ struct TradeEvent {
 
 struct TickEvent {
     Seq      seq                    ;
-    Price_t  bid_price              ; // 0 when the bid side is empty
-    QtySum_t bid_qty                ;
-    Price_t  ask_price              ; // 0 when the ask side is empty
-    QtySum_t ask_qty                ;
+    std::array<Price_t , SNAPSHOT_LEVELS> bid_price              ; // 0 when the bid side is empty
+    std::array<QtySum_t, SNAPSHOT_LEVELS> bid_qty                ;
+    std::array<Price_t , SNAPSHOT_LEVELS> ask_price              ; // 0 when the ask side is empty
+    std::array<QtySum_t, SNAPSHOT_LEVELS> ask_qty                ;
     Price_t  last_price             ; // 0 before the first trade
     Qty_t    last_qty               ;
     uint64_t trade_count            ;
