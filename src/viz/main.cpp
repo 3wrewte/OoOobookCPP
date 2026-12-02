@@ -5,8 +5,8 @@
 //
 // The replay clock is driven by the trade stream (one frame per trade). For
 // each trade frame we show the last tick whose seq is <= the trade's seq.
-// The current core only emits BBO in ticks, so levels 2..N are rendered as 0
-// until the tick snapshot grows an N-level payload.
+// Ticks carry an N-level snapshot (SNAPSHOT_LEVELS). A short-lived ghost bar
+// highlights the quantity removed by the most recent served trade.
 
 #include <algorithm>
 #include <atomic>
@@ -18,6 +18,7 @@
 #include <cstdio>
 #include <fstream>
 #include <iostream>
+#include <map>
 #include <string>
 #include <thread>
 #include <utility>
@@ -39,6 +40,12 @@ using namespace ftxui;
 constexpr int kDepth = static_cast<int>(SNAPSHOT_LEVELS);
 constexpr int kRecentTrades = 3;
 constexpr auto kRenderInterval = std::chrono::milliseconds(33);  // ~30 fps
+constexpr auto kGhostDuration = std::chrono::milliseconds(550);
+
+struct Ghost {
+    viz::QtySum qty = 0;
+    std::chrono::steady_clock::time_point born;
+};
 
 struct ReplayState {
     viz::ReplayData data;
@@ -54,6 +61,10 @@ struct ReplayState {
     double accumulator = 0.0;
     std::chrono::steady_clock::time_point last_tick =
         std::chrono::steady_clock::now();
+
+    // Index 0 = bid, 1 = ask. Keyed by price so level shifts do not move the
+    // ghost to the wrong row.
+    std::array<std::map<viz::Price, Ghost>, 2> ghosts;
 };
 
 std::string basename(const std::string& path) {
@@ -99,25 +110,123 @@ void set_playing(ReplayState& state, bool playing) {
     state.accumulator = 0.0;
 }
 
-void advance(ReplayState& state, std::size_t count) {
+viz::Price level_price(const viz::Tick* tick, bool bid, int level) {
+    if (tick == nullptr || level < 1 || level > kDepth) return 0;
+    return bid ? tick->bid_price[static_cast<std::size_t>(level - 1)]
+               : tick->ask_price[static_cast<std::size_t>(level - 1)];
+}
+
+viz::QtySum level_qty(const viz::Tick* tick, bool bid, int level) {
+    if (tick == nullptr || level < 1 || level > kDepth) return 0;
+    return bid ? tick->bid_qty[static_cast<std::size_t>(level - 1)]
+               : tick->ask_qty[static_cast<std::size_t>(level - 1)];
+}
+
+std::size_t side_slot(bool bid) {
+    return bid ? 0 : 1;
+}
+
+void clear_ghosts(ReplayState& state) {
+    state.ghosts[0].clear();
+    state.ghosts[1].clear();
+}
+
+void add_ghosts(ReplayState& state, const viz::Tick* before,
+                const viz::Tick* after) {
+    if (before == nullptr || after == nullptr) {
+        return;
+    }
+
+    const auto now = std::chrono::steady_clock::now();
+    for (int side = 0; side < 2; ++side) {
+        const bool bid = side == 0;
+        std::map<viz::Price, viz::QtySum> old_levels;
+        std::map<viz::Price, viz::QtySum> new_levels;
+        for (int level = 1; level <= kDepth; ++level) {
+            const viz::Price old_price = level_price(before, bid, level);
+            const viz::Price new_price = level_price(after, bid, level);
+            if (old_price != 0) {
+                old_levels[old_price] = level_qty(before, bid, level);
+            }
+            if (new_price != 0) {
+                new_levels[new_price] = level_qty(after, bid, level);
+            }
+        }
+
+        for (const auto& [price, old_qty] : old_levels) {
+            const auto it = new_levels.find(price);
+            const viz::QtySum new_qty =
+                it == new_levels.end() ? 0 : it->second;
+            if (new_qty < old_qty) {
+                state.ghosts[side][price] = Ghost{old_qty - new_qty, now};
+            } else {
+                state.ghosts[side].erase(price);
+            }
+        }
+    }
+}
+
+void prune_ghosts(ReplayState& state,
+                  std::chrono::steady_clock::time_point now) {
+    for (auto& side : state.ghosts) {
+        for (auto it = side.begin(); it != side.end();) {
+            if (now - it->second.born >= kGhostDuration) {
+                it = side.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    }
+}
+
+double ghost_fraction(const ReplayState& state, bool bid, viz::Price price) {
+    const auto it = state.ghosts[side_slot(bid)].find(price);
+    if (it == state.ghosts[side_slot(bid)].end()) {
+        return 0.0;
+    }
+    const auto now = std::chrono::steady_clock::now();
+    const auto elapsed = now - it->second.born;
+    if (elapsed >= kGhostDuration) {
+        return 0.0;
+    }
+    return 1.0 - std::chrono::duration<double>(elapsed).count() /
+                     std::chrono::duration<double>(kGhostDuration).count();
+}
+
+viz::QtySum ghost_qty(const ReplayState& state, bool bid, viz::Price price) {
+    const auto it = state.ghosts[side_slot(bid)].find(price);
+    return it == state.ghosts[side_slot(bid)].end() ? 0 : it->second.qty;
+}
+
+bool advance_one(ReplayState& state) {
     const std::size_t end = state.data.frame_count() - 1;
     if (state.frame >= end) {
         state.frame = end;
-        if (state.playing) {
-            set_playing(state, false);
-        }
-        update_tick_index(state);
-        return;
+        return false;
     }
-    state.frame = std::min(end, state.frame + count);
+
+    const viz::Tick* before = state.data.tick_at_frame(state.frame);
+    ++state.frame;
     update_tick_index(state);
-    if (state.frame == end && state.playing) {
+    const viz::Tick* after = state.data.tick_at_frame(state.frame);
+    add_ghosts(state, before, after);
+    return true;
+}
+
+void advance(ReplayState& state, std::size_t count) {
+    for (std::size_t i = 0; i < count; ++i) {
+        if (!advance_one(state)) {
+            break;
+        }
+    }
+    if (state.frame == state.data.frame_count() - 1 && state.playing) {
         set_playing(state, false);
     }
 }
 
 void rewind(ReplayState& state, std::size_t count) {
     set_playing(state, false);
+    clear_ghosts(state);
     state.frame = state.frame > count ? state.frame - count : 0;
     update_tick_index(state);
 }
@@ -126,6 +235,7 @@ void toggle_play(ReplayState& state) {
     if (!state.playing && state.frame == state.data.frame_count() - 1) {
         state.frame = 0;
         update_tick_index(state);
+        clear_ghosts(state);
     }
     set_playing(state, !state.playing);
 }
@@ -259,28 +369,27 @@ constexpr int kBookSideWidth = 24;
 constexpr int kBookPriceWidth = 7;
 constexpr int kBookQtyWidth = 8;
 
-std::string book_bar(viz::QtySum qty, viz::QtySum max_qty, bool fill_from_left) {
-    int filled = 0;
-    if (qty > 0 && max_qty > 0) {
-        const double ratio = static_cast<double>(qty) /
-                             static_cast<double>(max_qty);
-        filled = static_cast<int>(std::ceil(ratio * kBookSideWidth));
-        filled = std::clamp(filled, 1, kBookSideWidth);
+int qty_cells(viz::QtySum qty, viz::QtySum max_qty) {
+    if (qty == 0 || max_qty == 0) {
+        return 0;
     }
+    const double ratio = static_cast<double>(qty) /
+                         static_cast<double>(max_qty);
+    const int cells = static_cast<int>(std::ceil(ratio * kBookSideWidth));
+    return std::clamp(cells, 1, kBookSideWidth);
+}
 
-    std::string bar;
-    bar.reserve(static_cast<std::size_t>(kBookSideWidth) * 3);
-    const int blanks = kBookSideWidth - filled;
-    if (fill_from_left) {
-        for (int i = 0; i < filled; ++i) bar += "█";
-        for (int i = 0; i < blanks; ++i) bar += " ";
-    } else {
-        // Ask bars grow leftwards from the central axis. Keep the right edge
-        // of this field flush with the axis.
-        for (int i = 0; i < blanks; ++i) bar += " ";
-        for (int i = 0; i < filled; ++i) bar += "█";
+std::string block_cells(int count) {
+    std::string text;
+    text.reserve(static_cast<std::size_t>(count) * 3);
+    for (int i = 0; i < count; ++i) {
+        text += "█";
     }
-    return bar;
+    return text;
+}
+
+std::string blank_cells(int count) {
+    return std::string(static_cast<std::size_t>(std::max(0, count)), ' ');
 }
 
 std::string book_label(viz::Price price, viz::QtySum qty) {
@@ -288,39 +397,59 @@ std::string book_label(viz::Price price, viz::QtySum qty) {
            pad_left(std::to_string(qty), kBookQtyWidth);
 }
 
-viz::Price level_price(const viz::Tick* tick, bool bid, int level) {
-    if (tick == nullptr || level < 1 || level > kDepth) return 0;
-    return bid ? tick->bid_price[static_cast<std::size_t>(level - 1)]
-               : tick->ask_price[static_cast<std::size_t>(level - 1)];
-}
-
-viz::QtySum level_qty(const viz::Tick* tick, bool bid, int level) {
-    if (tick == nullptr || level < 1 || level > kDepth) return 0;
-    return bid ? tick->bid_qty[static_cast<std::size_t>(level - 1)]
-               : tick->ask_qty[static_cast<std::size_t>(level - 1)];
-}
-
-Element book_row(const viz::Tick* tick, bool bid, int level,
-                 viz::QtySum max_qty) {
+Element book_row(const ReplayState& state, const viz::Tick* tick, bool bid,
+                 int level, viz::QtySum max_qty) {
     const viz::Price price = level_price(tick, bid, level);
     const viz::QtySum qty = level_qty(tick, bid, level);
     const std::string label = book_label(price, qty);
-    const std::string bar = book_bar(qty, max_qty, bid);
 
-    Element label_element = text(label);
-    Element bar_element = text(bar);
-    if (qty > 0) {
-        label_element = label_element |
-                        color(bid ? Color::GreenLight : Color::RedLight);
-        bar_element = bar_element |
-                      color(bid ? Color::GreenLight : Color::RedLight);
+    const int current_cells = qty_cells(qty, max_qty);
+    const viz::QtySum removed = ghost_qty(state, bid, price);
+    int ghost_cells = qty_cells(removed, max_qty);
+    ghost_cells = static_cast<int>(
+        std::ceil(static_cast<double>(ghost_cells) *
+                  ghost_fraction(state, bid, price)));
+    ghost_cells = std::clamp(ghost_cells, 0, kBookSideWidth - current_cells);
+    const int blanks = kBookSideWidth - current_cells - ghost_cells;
+
+    Elements segments;
+    const Color side_color =
+        bid ? Color::GreenLight : Color::RedLight;
+    const auto add_blocks = [&](int count, Color cell_color) {
+        if (count > 0) {
+            segments.push_back(text(block_cells(count)) | color(cell_color));
+        }
+    };
+    const auto add_blanks = [&](int count) {
+        if (count > 0) {
+            segments.push_back(text(blank_cells(count)));
+        }
+    };
+
+    if (bid) {
+        // BID: bar grows to the right from the axis. The ghost segment sits
+        // immediately outside the current bar.
+        add_blocks(current_cells, side_color);
+        add_blocks(ghost_cells, Color::YellowLight);
+        add_blanks(blanks);
     } else {
-        label_element = label_element | dim;
-        bar_element = bar_element | dim;
+        // ASK: bar grows to the left from the axis. The ghost segment sits
+        // immediately outside the current bar, which stays flush with the axis.
+        add_blanks(blanks);
+        add_blocks(ghost_cells, Color::YellowLight);
+        add_blocks(current_cells, side_color);
     }
 
-    const Element axis =
-        text(bid ? "├" : "┤") | color(Color::GrayDark);
+    Element label_element = text(label);
+    if (qty > 0) {
+        label_element = label_element | color(side_color);
+    } else {
+        label_element = label_element | dim;
+    }
+
+    const Element bar_element =
+        hbox(std::move(segments)) | size(WIDTH, EQUAL, kBookSideWidth);
+    const Element axis = text(bid ? "├" : "┤") | color(Color::GrayDark);
 
     if (bid) {
         // BID: numbers on the left of the axis, bar grows to the right.
@@ -364,7 +493,7 @@ Element book_panel(const ReplayState& state) {
 
     Elements rows;
     for (int level = kDepth; level >= 1; --level) {
-        rows.push_back(book_row(tick, false, level, max_qty));
+        rows.push_back(book_row(state, tick, false, level, max_qty));
     }
 
     rows.push_back(text("─────  spread " + spread + "  mid " + mid +
@@ -372,7 +501,7 @@ Element book_panel(const ReplayState& state) {
                    center | color(Color::GrayDark));
 
     for (int level = 1; level <= kDepth; ++level) {
-        rows.push_back(book_row(tick, true, level, max_qty));
+        rows.push_back(book_row(state, tick, true, level, max_qty));
     }
 
     return window(
@@ -537,6 +666,7 @@ int main(int argc, char** argv) {
                     advance(state, steps);
                 }
             }
+            prune_ghosts(state, now);
             return true;
         }
         if (event == Event::Escape || event == Event::q) {
