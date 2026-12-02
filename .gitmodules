@@ -1,0 +1,6 @@
+[submodule "libs/doctest"]
+	path = libs/doctest
+	url = git@github.com:doctest/doctest.git
+[submodule "libs/FTXUI"]
+	path = libs/FTXUI
+	url = git@github.com:ArthurSonzogni/FTXUI.git
