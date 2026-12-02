@@ -7,6 +7,14 @@
 #include "core/types.hpp"
 #include "core/events.hpp"
 
+inline uint64_t checker_sat_sub(uint64_t lhs, uint64_t rhs) {
+    return lhs > rhs ? lhs - rhs : 0;
+}
+
+inline uint64_t checker_sat_add(uint64_t lhs, uint64_t rhs) {
+    return rhs > UINT64_MAX - lhs ? UINT64_MAX : lhs + rhs;
+}
+
 struct AccountState {
     std::optional<uint64_t> cash;               // 已结算的 quote 余额（含 locked） nullopt for infinite money
     uint64_t cash_locked;                       // 挂单/在途买单锁定的 quote（最坏成本 + fee buffer）
@@ -134,7 +142,7 @@ inline OPcontext Checker::check(const OPcontext &opc)
             const uint64_t reserved_cash_calc = uint64_t(opc.Price) * uint64_t(opc.qty);
             if(states[opc.AccountId].cash.has_value()
                 &&  reserved_cash_calc >
-                std::saturating_sub(states[opc.AccountId].cash.value_or(0) , states[opc.AccountId].cash_locked))
+                checker_sat_sub(states[opc.AccountId].cash.value_or(0) , states[opc.AccountId].cash_locked))
                 return OPcontext{
                     .kind         = OPKind::NOOP,
                     .Seq          = opc.Seq,
@@ -176,7 +184,7 @@ inline OPcontext Checker::check(const OPcontext &opc)
         else if(opc.Side == Sell){
             if(states[opc.AccountId].base.has_value()
                 && opc.qty  >
-                std::saturating_sub(states[opc.AccountId].base.value_or(0), states[opc.AccountId].base_locked))
+                checker_sat_sub(states[opc.AccountId].base.value_or(0), states[opc.AccountId].base_locked))
                 return OPcontext{
                     .kind         = OPKind::NOOP,
                     .Seq          = opc.Seq,
@@ -253,7 +261,7 @@ inline void Checker::update(const std::vector<TradeEvent> &trade_events, const s
         states[buyer.account].cash_locked -= uint64_t(e.qty) * uint64_t(buyer.price); // use reserved price instead of trade price
 
         if(states[seller.account].cash.has_value())
-            states[seller.account].cash = std::saturating_add( states[seller.account].cash.value() , total_price);
+            states[seller.account].cash = checker_sat_add( states[seller.account].cash.value() , total_price);
         if(states[seller.account].base.has_value())
             states[seller.account].base = states[seller.account].base.value() - uint64_t(e.qty);
         states[seller.account].base_locked -= uint64_t(e.qty);
@@ -309,7 +317,7 @@ inline bool transfer_cash(const AccountId_t from_id, const AccountId_t to_id, co
     auto &from_cash = from.states[from_id].cash;
     auto &  to_cash =   to.states[  to_id].cash;
     if(from_cash.has_value() &&
-          std::saturating_sub(from_cash.value() , from.states[from_id].cash_locked) < cash)
+          checker_sat_sub(from_cash.value() , from.states[from_id].cash_locked) < cash)
         return false;
     if (to_cash.has_value() && cash > UINT64_MAX - to_cash.value()) return false; // uint64 overflow
 
@@ -324,10 +332,10 @@ inline bool transfer_position(const AccountId_t from_id, const AccountId_t to_id
     auto &from_position = from.states[from_id].base;
     auto &  to_position =   to.states[  to_id].base;
     if(from_position.has_value() &&
-        std::saturating_sub(from_position.value() , from.states[from_id].base_locked) < position)
+        checker_sat_sub(from_position.value() , from.states[from_id].base_locked) < position)
         return false;
     if(to_position.has_value()
-        && position > std::saturating_sub(to.states[to_id].position_limit.value_or(UINT64_MAX), to_position.value())) // limit overflow or uint64 overflow
+        && position > checker_sat_sub(to.states[to_id].position_limit.value_or(UINT64_MAX), to_position.value())) // limit overflow or uint64 overflow
         return false;
     if(from_position.has_value())from_position = from_position.value() - position; // alreasy tested that must not overflow
     if(to_position.has_value())    to_position = to_position.value() + position;

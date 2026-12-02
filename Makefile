@@ -34,11 +34,12 @@ FTXUI_LIBS := $(FTXUI_COMPONENT_LIB) $(FTXUI_DOM_LIB) $(FTXUI_SCREEN_LIB)
 
 VIZ_CXXFLAGS := -std=c++20 -O2 -Wall -Wextra -pthread -Isrc $(FTXUI_INC)
 VIZ_SRCS := src/viz/main.cpp src/viz/replay.cpp
-VIZ_HDRS := src/viz/replay.hpp $(wildcard src/core/*.hpp)
+LIVE_SRCS := src/viz/live_main.cpp
+VIZ_HDRS := src/viz/replay.hpp $(wildcard src/*.hpp src/*/*.hpp)
 
-.PHONY: all test core viz clean
+.PHONY: all test core viz live clean
 
-all: test core viz
+all: test core viz live
 
 build/tests: $(TEST_MAIN) $(TEST_SRCS) $(TEST_HDRS)
 	@mkdir -p build
@@ -76,7 +77,12 @@ build/viz: $(VIZ_SRCS) $(VIZ_HDRS) $(FTXUI_LIBS)
 	@mkdir -p build
 	$(CXX) $(VIZ_CXXFLAGS) $(VIZ_SRCS) -o $@ $(FTXUI_LIBS)
 
+build/live: $(LIVE_SRCS) $(VIZ_HDRS) $(FTXUI_LIBS)
+	@mkdir -p build
+	$(CXX) $(VIZ_CXXFLAGS) $(LIVE_SRCS) -o $@ $(FTXUI_LIBS)
+
 viz: build/viz
+live: build/live
 
 clean:
 	rm -rf build

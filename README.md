@@ -50,6 +50,7 @@ submission path is the batch CLI described below.
   server)
 - `g++` with C++20 support
 - GNU `make`
+- Python 3 (only for the AgentVenue order converter)
 - `libs/doctest` and `libs/FTXUI` git submodules (initialise with
   `git submodule update --init --recursive`)
 
@@ -59,13 +60,14 @@ submission path is the batch CLI described below.
 make
 ```
 
-This builds the test runner, `build/csvmain`, and the FTXUI replay
-visualiser `build/viz`.
+This builds the test runner, `build/csvmain`, the FTXUI replay visualiser
+`build/viz`, and the live simulator `build/live`.
 
 ```bash
 make test       # build and run the doctest suite
 make core       # build only build/csvmain
 make viz        # build only the replay visualiser
+make live       # build only the live simulator (FTXUI + Checker)
 make clean
 ```
 
@@ -104,6 +106,36 @@ Controls: `SPACE` play/pause, `r` rewind one trade, `R` rewind ten trades,
 `q`/`Escape` quit. The bottom-right panel also provides clickable rewind,
 play/pause, and TPS slider controls. The bottom-left user-order panel is
 intentionally read-only in replay mode.
+
+### Live simulator
+
+The live simulator feeds a converted AgentVenue venue-0 order log into an
+in-process matcher, while the user submits manual orders through the Checker.
+All agent accounts are registered with unlimited cash/base; only the user
+account has finite cash, base, and position-limit checks.
+
+Convert an AgentVenue log first:
+
+```bash
+python3 tools/agent_orders_to_core.py tmp/agent_orders.csv \
+    build/orders_v0.csv --venue 0
+```
+
+Then launch the live UI:
+
+```bash
+make live
+./build/live --orders build/orders_v0.csv --max-orders 20000 --tps 20 \
+    --user-id 9000000 --cash 1000000 --base 100 --limit 200
+```
+
+The bottom-left panel shows the user's cash, locked balances, base position,
+position limit, open orders, last fill and pre-trade rejection messages. It also
+contains the order-entry form (side, type, price, qty, submit) and a cancel
+field. The bottom-right panel controls the agent-order feed speed and
+play/pause/step; live mode has no rewind. `--market-cap` (default `20000`)
+sets the sweep cap used for the user's market buys so the finite-cash Checker
+does not reserve `Price_max * qty`.
 
 ## 3. CSV Formats
 
