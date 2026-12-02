@@ -50,7 +50,8 @@ submission path is the batch CLI described below.
   server)
 - `g++` with C++20 support
 - GNU `make`
-- `libs/doctest/doctest.h` for the unit-test target (header-only, test-only)
+- `libs/doctest` and `libs/FTXUI` git submodules (initialise with
+  `git submodule update --init --recursive`)
 
 ### Build
 
@@ -58,11 +59,13 @@ submission path is the batch CLI described below.
 make
 ```
 
-This builds the test runner and `build/csvmain`.
+This builds the test runner, `build/csvmain`, and the FTXUI replay
+visualiser `build/viz`.
 
 ```bash
 make test       # build and run the doctest suite
 make core       # build only build/csvmain
+make viz        # build only the replay visualiser
 make clean
 ```
 
@@ -79,8 +82,29 @@ are omitted, the program uses `build/orders.csv`, `build/trades.csv` and
 The final CS Academy build uses:
 
 ```bash
-g++ -std=c++20 -pedantic-errors -I. -Isrc -Ilibs src/cli/CSVmain.cpp -o main
+g++ -std=c++20 -pedantic-errors -I. -Isrc -Ilibs -Ilibs/doctest src/cli/CSVmain.cpp -o main
 ```
+
+### Replay visualiser
+
+`build/viz` reads an existing `ticks.csv` and `trades.csv` and opens a
+replay-only FTXUI dashboard:
+
+```bash
+./build/viz --ticks build/cpp_ticks.csv --trades build/cpp_trades.csv --tps 20
+```
+
+If the arguments are omitted, it uses `build/ticks.csv` and
+`build/trades.csv`, falling back to the `cpp_*` files when present. The replay
+clock is driven by the trade stream: one frame per trade, mapped to the last
+tick with `seq <= trade.seq`. The current tick format contains only BBO, so
+book levels 2..N are drawn as zero placeholder rows. The depth panel uses a
+central axis: ask bars grow left above it, bid bars grow right below it.
+
+Controls: `SPACE` play/pause, `r` rewind one trade, `R` rewind ten trades,
+`q`/`Escape` quit. The bottom-right panel also provides clickable rewind,
+play/pause, and TPS slider controls. The bottom-left user-order panel is
+intentionally read-only in replay mode.
 
 ## 3. CSV Formats
 
