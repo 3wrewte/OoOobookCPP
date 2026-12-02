@@ -41,6 +41,8 @@ constexpr int kDepth = static_cast<int>(SNAPSHOT_LEVELS);
 constexpr int kRecentTrades = 3;
 constexpr auto kRenderInterval = std::chrono::milliseconds(33);  // ~30 fps
 constexpr auto kGhostDuration = std::chrono::milliseconds(550);
+constexpr double kChartRangeScale = 2.0;  // extra vertical headroom for the price graph
+constexpr int kChartTimeScale = 4;         // show this many screen-widths of history
 
 struct Ghost {
     viz::QtySum qty = 0;
@@ -296,7 +298,9 @@ Element chart_panel(const ReplayState& state) {
         }
 
         const std::size_t visible =
-            std::min<std::size_t>(values.size(), static_cast<std::size_t>(width));
+            std::min<std::size_t>(values.size(),
+                                  static_cast<std::size_t>(width) *
+                                      static_cast<std::size_t>(kChartTimeScale));
         const std::size_t begin = values.size() - visible;
         const double min_value =
             *std::min_element(values.begin() + static_cast<std::ptrdiff_t>(begin),
@@ -305,6 +309,10 @@ Element chart_panel(const ReplayState& state) {
             *std::max_element(values.begin() + static_cast<std::ptrdiff_t>(begin),
                               values.end());
         const double span = std::max(1e-9, max_value - min_value);
+        const double chart_mid = 0.5 * (min_value + max_value);
+        const double chart_half_span = 0.5 * span * kChartRangeScale;
+        const double chart_min = chart_mid - chart_half_span;
+        const double chart_span = std::max(1e-9, 2.0 * chart_half_span);
 
         for (int x = 0; x < width; ++x) {
             const double t = width == 1
@@ -314,7 +322,7 @@ Element chart_panel(const ReplayState& state) {
             const std::size_t index =
                 begin + static_cast<std::size_t>(
                             std::llround(t * static_cast<double>(visible - 1)));
-            const double normalized = (values[index] - min_value) / span;
+            const double normalized = (values[index] - chart_min) / chart_span;
             const int y = 1 + static_cast<int>(
                                   normalized * static_cast<double>(
                                                    std::max(1, height - 3)));
