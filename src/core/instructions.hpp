@@ -94,10 +94,10 @@ struct InsertLineResult{
 
 constexpr size_t SNAPSHOT_LEVELS = 5;
 struct CanonicalBookSnapshot {
-    std::array<std::optional<Price_t>, SNAPSHOT_LEVELS> bid_price;
-    std::array<std::optional<Price_t>, SNAPSHOT_LEVELS> ask_price;
-    std::array<QtySum_t              , SNAPSHOT_LEVELS> bid_qty  ;
-    std::array<QtySum_t              , SNAPSHOT_LEVELS> ask_qty  ;
+    std::array<std::optional<Price_t>, SNAPSHOT_LEVELS> bid_price{};
+    std::array<std::optional<Price_t>, SNAPSHOT_LEVELS> ask_price{};
+    std::array<QtySum_t              , SNAPSHOT_LEVELS> bid_qty  {};
+    std::array<QtySum_t              , SNAPSHOT_LEVELS> ask_qty  {};
 };
 
 struct CanonicalEvent {

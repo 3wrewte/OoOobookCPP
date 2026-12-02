@@ -218,11 +218,11 @@ TEST_CASE("insert becomes visible and updates the BBO snapshot") {
     CHECK(h.idvol.tail_ram(A(0, p, Side_t::Buy)) == 1);
 
     REQUIRE(ev[0].snapshot.has_value());
-    REQUIRE(ev[0].snapshot->bid_price.has_value());
-    CHECK(*ev[0].snapshot->bid_price == p);
-    CHECK(ev[0].snapshot->bid_qty == 5);
-    CHECK_FALSE(ev[0].snapshot->ask_price.has_value());
-    CHECK(ev[0].snapshot->ask_qty == 0);
+    REQUIRE(ev[0].snapshot->bid_price[0].has_value());
+    CHECK(*ev[0].snapshot->bid_price[0] == p);
+    CHECK(ev[0].snapshot->bid_qty[0] == 5);
+    CHECK_FALSE(ev[0].snapshot->ask_price[0].has_value());
+    CHECK(ev[0].snapshot->ask_qty[0] == 0);
 }
 
 TEST_CASE("two inserts at one level get consecutive FIFO positions") {
@@ -361,7 +361,7 @@ TEST_CASE("a take on an absent line is a no-op") {
     CHECK(h.idvol.ram.empty());
     CHECK(h.idvol.level_sum_ram(A(0, p, Side_t::Sell)) == 0);
     REQUIRE(ev[0].snapshot.has_value());
-    CHECK_FALSE(ev[0].snapshot->ask_price.has_value());
+    CHECK_FALSE(ev[0].snapshot->ask_price[0].has_value());
 }
 
 // ---------------------------------------------------------------------------
@@ -387,7 +387,7 @@ TEST_CASE("cancel clears the target slot and reports the removed volume") {
     CHECK(h.idvol.slot_volume(A(0, p, Side_t::Sell)) == 0);
     CHECK(h.idvol.level_sum_ram(A(0, p, Side_t::Sell)) == 0);
     REQUIRE(ev[1].snapshot.has_value());
-    CHECK_FALSE(ev[1].snapshot->ask_price.has_value());
+    CHECK_FALSE(ev[1].snapshot->ask_price[0].has_value());
 }
 
 TEST_CASE("cancel with a mismatched order id is a no-op") {
@@ -406,9 +406,9 @@ TEST_CASE("cancel with a mismatched order id is a no-op") {
 
     CHECK(h.idvol.slot_volume(A(0, p, Side_t::Buy)) == 9);
     REQUIRE(ev[1].snapshot.has_value());
-    REQUIRE(ev[1].snapshot->bid_price.has_value());
-    CHECK(*ev[1].snapshot->bid_price == p);
-    CHECK(ev[1].snapshot->bid_qty == 9);
+    REQUIRE(ev[1].snapshot->bid_price[0].has_value());
+    CHECK(*ev[1].snapshot->bid_price[0] == p);
+    CHECK(ev[1].snapshot->bid_qty[0] == 9);
 }
 
 TEST_CASE("take skips a hole created by a cancel") {
@@ -458,9 +458,9 @@ TEST_CASE("End completes an OP without touching the book") {
     CHECK(h.idvol.slot_volume(A(0, p, Side_t::Buy)) == 4);
     CHECK(h.idvol.level_sum_ram(A(0, p, Side_t::Buy)) == 4);
     REQUIRE(ev[1].snapshot.has_value());
-    REQUIRE(ev[1].snapshot->bid_price.has_value());
-    CHECK(*ev[1].snapshot->bid_price == p);
-    CHECK(ev[1].snapshot->bid_qty == 4);
+    REQUIRE(ev[1].snapshot->bid_price[0].has_value());
+    CHECK(*ev[1].snapshot->bid_price[0] == p);
+    CHECK(ev[1].snapshot->bid_qty[0] == 4);
 }
 
 TEST_CASE("End carries a reject issue to the canonical event") {
@@ -480,8 +480,8 @@ TEST_CASE("End carries a reject issue to the canonical event") {
     // A reject does not touch the book and still produces a tick snapshot.
     CHECK(h.idvol.ram.empty());
     REQUIRE(ev[0].snapshot.has_value());
-    CHECK_FALSE(ev[0].snapshot->bid_price.has_value());
-    CHECK_FALSE(ev[0].snapshot->ask_price.has_value());
+    CHECK_FALSE(ev[0].snapshot->bid_price[0].has_value());
+    CHECK_FALSE(ev[0].snapshot->ask_price[0].has_value());
 }
 
 TEST_CASE("events keep uop order and op_end markers") {
@@ -526,14 +526,14 @@ TEST_CASE("snapshot follows the best bid as its level drains") {
     REQUIRE(ev.size() == 3);
     // After inserting 5@100 and 3@99 the best bid is still 100.
     REQUIRE(ev[1].snapshot.has_value());
-    REQUIRE(ev[1].snapshot->bid_price.has_value());
-    CHECK(*ev[1].snapshot->bid_price == 100);
-    CHECK(ev[1].snapshot->bid_qty == 5);
+    REQUIRE(ev[1].snapshot->bid_price[0].has_value());
+    CHECK(*ev[1].snapshot->bid_price[0] == 100);
+    CHECK(ev[1].snapshot->bid_qty[0] == 5);
     // Draining 100 moves the best bid to 99.
     REQUIRE(ev[2].snapshot.has_value());
-    REQUIRE(ev[2].snapshot->bid_price.has_value());
-    CHECK(*ev[2].snapshot->bid_price == 99);
-    CHECK(ev[2].snapshot->bid_qty == 3);
+    REQUIRE(ev[2].snapshot->bid_price[0].has_value());
+    CHECK(*ev[2].snapshot->bid_price[0] == 99);
+    CHECK(ev[2].snapshot->bid_qty[0] == 3);
 }
 
 TEST_CASE("snapshot exposes both sides independently") {
@@ -546,12 +546,41 @@ TEST_CASE("snapshot exposes both sides independently") {
 
     REQUIRE(ev.size() == 2);
     REQUIRE(ev[1].snapshot.has_value());
-    REQUIRE(ev[1].snapshot->bid_price.has_value());
-    REQUIRE(ev[1].snapshot->ask_price.has_value());
-    CHECK(*ev[1].snapshot->bid_price == 100);
-    CHECK(ev[1].snapshot->bid_qty == 5);
-    CHECK(*ev[1].snapshot->ask_price == 105);
-    CHECK(ev[1].snapshot->ask_qty == 7);
+    REQUIRE(ev[1].snapshot->bid_price[0].has_value());
+    REQUIRE(ev[1].snapshot->ask_price[0].has_value());
+    CHECK(*ev[1].snapshot->bid_price[0] == 100);
+    CHECK(ev[1].snapshot->bid_qty[0] == 5);
+    CHECK(*ev[1].snapshot->ask_price[0] == 105);
+    CHECK(ev[1].snapshot->ask_qty[0] == 7);
+}
+
+TEST_CASE("snapshot exposes multiple levels on both sides") {
+    Harness h;
+
+    const std::vector<CanonicalEvent> ev = h.run({
+        insert_uop(0, A(0, 101, Side_t::Sell), 1, 7),
+        insert_uop(0, A(0, 102, Side_t::Sell), 2, 8),
+        insert_uop(0, A(0, 100, Side_t::Buy),  3, 5),
+        insert_uop(0, A(0,  99, Side_t::Buy),  4, 4, true),
+    });
+
+    REQUIRE(ev.size() == 4);
+    REQUIRE(ev[3].snapshot.has_value());
+    const CanonicalBookSnapshot& s = ev[3].snapshot.value();
+    REQUIRE(s.bid_price[0].has_value());
+    REQUIRE(s.bid_price[1].has_value());
+    REQUIRE(s.ask_price[0].has_value());
+    REQUIRE(s.ask_price[1].has_value());
+    CHECK(*s.bid_price[0] == 100);
+    CHECK(s.bid_qty[0] == 5);
+    CHECK(*s.bid_price[1] == 99);
+    CHECK(s.bid_qty[1] == 4);
+    CHECK(*s.ask_price[0] == 101);
+    CHECK(s.ask_qty[0] == 7);
+    CHECK(*s.ask_price[1] == 102);
+    CHECK(s.ask_qty[1] == 8);
+    CHECK_FALSE(s.bid_price[2].has_value());
+    CHECK_FALSE(s.ask_price[2].has_value());
 }
 
 TEST_CASE("partial take reduces the best-level snapshot quantity") {
@@ -568,7 +597,7 @@ TEST_CASE("partial take reduces the best-level snapshot quantity") {
     CHECK(r.consumed == 2);
     CHECK(r.line_remaining == 3);
     REQUIRE(ev[1].snapshot.has_value());
-    REQUIRE(ev[1].snapshot->ask_price.has_value());
-    CHECK(*ev[1].snapshot->ask_price == p);
-    CHECK(ev[1].snapshot->ask_qty == 3);
+    REQUIRE(ev[1].snapshot->ask_price[0].has_value());
+    CHECK(*ev[1].snapshot->ask_price[0] == p);
+    CHECK(ev[1].snapshot->ask_qty[0] == 3);
 }

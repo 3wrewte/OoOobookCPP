@@ -36,7 +36,7 @@ namespace {
 
 using namespace ftxui;
 
-constexpr int kDepth = 5;
+constexpr int kDepth = static_cast<int>(SNAPSHOT_LEVELS);
 constexpr int kRecentTrades = 3;
 constexpr auto kRenderInterval = std::chrono::milliseconds(33);  // ~30 fps
 
@@ -73,9 +73,9 @@ std::string format_price(viz::Price price) {
 }
 
 double tick_mid(const viz::Tick& tick) {
-    if (tick.bid_price != 0 && tick.ask_price != 0) {
-        return 0.5 * (static_cast<double>(tick.bid_price) +
-                      static_cast<double>(tick.ask_price));
+    if (tick.bid_price[0] != 0 && tick.ask_price[0] != 0) {
+        return 0.5 * (static_cast<double>(tick.bid_price[0]) +
+                      static_cast<double>(tick.ask_price[0]));
     }
     if (tick.last_price != 0) {
         return static_cast<double>(tick.last_price);
@@ -256,7 +256,6 @@ Element chart_panel(const ReplayState& state) {
 }
 
 constexpr int kBookSideWidth = 24;
-constexpr int kBookBarWidth = 8;
 constexpr int kBookPriceWidth = 7;
 constexpr int kBookQtyWidth = 8;
 
@@ -265,17 +264,19 @@ std::string book_bar(viz::QtySum qty, viz::QtySum max_qty, bool fill_from_left) 
     if (qty > 0 && max_qty > 0) {
         const double ratio = static_cast<double>(qty) /
                              static_cast<double>(max_qty);
-        filled = static_cast<int>(std::ceil(ratio * kBookBarWidth));
-        filled = std::clamp(filled, 1, kBookBarWidth);
+        filled = static_cast<int>(std::ceil(ratio * kBookSideWidth));
+        filled = std::clamp(filled, 1, kBookSideWidth);
     }
 
     std::string bar;
-    bar.reserve(static_cast<std::size_t>(kBookBarWidth) * 3);
-    const int blanks = kBookBarWidth - filled;
+    bar.reserve(static_cast<std::size_t>(kBookSideWidth) * 3);
+    const int blanks = kBookSideWidth - filled;
     if (fill_from_left) {
         for (int i = 0; i < filled; ++i) bar += "█";
         for (int i = 0; i < blanks; ++i) bar += " ";
     } else {
+        // Ask bars grow leftwards from the central axis. Keep the right edge
+        // of this field flush with the axis.
         for (int i = 0; i < blanks; ++i) bar += " ";
         for (int i = 0; i < filled; ++i) bar += "█";
     }
@@ -288,13 +289,15 @@ std::string book_label(viz::Price price, viz::QtySum qty) {
 }
 
 viz::Price level_price(const viz::Tick* tick, bool bid, int level) {
-    if (tick == nullptr || level != 1) return 0;
-    return bid ? tick->bid_price : tick->ask_price;
+    if (tick == nullptr || level < 1 || level > kDepth) return 0;
+    return bid ? tick->bid_price[static_cast<std::size_t>(level - 1)]
+               : tick->ask_price[static_cast<std::size_t>(level - 1)];
 }
 
 viz::QtySum level_qty(const viz::Tick* tick, bool bid, int level) {
-    if (tick == nullptr || level != 1) return 0;
-    return bid ? tick->bid_qty : tick->ask_qty;
+    if (tick == nullptr || level < 1 || level > kDepth) return 0;
+    return bid ? tick->bid_qty[static_cast<std::size_t>(level - 1)]
+               : tick->ask_qty[static_cast<std::size_t>(level - 1)];
 }
 
 Element book_row(const viz::Tick* tick, bool bid, int level,
@@ -324,13 +327,13 @@ Element book_row(const viz::Tick* tick, bool bid, int level,
         return hbox({
             label_element | size(WIDTH, EQUAL, kBookSideWidth) | align_right,
             axis,
-            bar_element | size(WIDTH, EQUAL, kBookSideWidth),
+            bar_element,
         });
     }
 
     // ASK: bar grows to the left of the axis, numbers on the right.
     return hbox({
-        bar_element | size(WIDTH, EQUAL, kBookSideWidth) | align_right,
+        bar_element,
         axis,
         label_element | size(WIDTH, EQUAL, kBookSideWidth),
     });
@@ -339,8 +342,8 @@ Element book_row(const viz::Tick* tick, bool bid, int level,
 Element book_panel(const ReplayState& state) {
     const viz::Tick* tick = state.data.tick_at_frame(state.frame);
 
-    const viz::Price bid = tick == nullptr ? 0 : tick->bid_price;
-    const viz::Price ask = tick == nullptr ? 0 : tick->ask_price;
+    const viz::Price bid = tick == nullptr ? 0 : tick->bid_price[0];
+    const viz::Price ask = tick == nullptr ? 0 : tick->ask_price[0];
     const std::string spread =
         (bid != 0 && ask != 0)
             ? std::to_string(static_cast<std::int64_t>(ask) -
@@ -353,8 +356,10 @@ Element book_panel(const ReplayState& state) {
 
     viz::QtySum max_qty = 1;
     if (tick != nullptr) {
-        max_qty = std::max<viz::QtySum>(
-            {tick->bid_qty, tick->ask_qty, static_cast<viz::QtySum>(1)});
+        for (int level = 1; level <= kDepth; ++level) {
+            max_qty = std::max(max_qty, level_qty(tick, true, level));
+            max_qty = std::max(max_qty, level_qty(tick, false, level));
+        }
     }
 
     Elements rows;
@@ -371,7 +376,7 @@ Element book_panel(const ReplayState& state) {
     }
 
     return window(
-               text("DEPTH  SELL ↑ / BUY ↓  (L2+ = 0)"),
+               text("DEPTH  SELL ↑ / BUY ↓"),
                vbox(std::move(rows))) |
            size(WIDTH, EQUAL, 52);
 }

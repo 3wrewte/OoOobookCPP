@@ -34,7 +34,7 @@ FTXUI_LIBS := $(FTXUI_COMPONENT_LIB) $(FTXUI_DOM_LIB) $(FTXUI_SCREEN_LIB)
 
 VIZ_CXXFLAGS := -std=c++20 -O2 -Wall -Wextra -pthread -Isrc $(FTXUI_INC)
 VIZ_SRCS := src/viz/main.cpp src/viz/replay.cpp
-VIZ_HDRS := src/viz/replay.hpp
+VIZ_HDRS := src/viz/replay.hpp $(wildcard src/core/*.hpp)
 
 .PHONY: all test core viz clean
 

@@ -24,15 +24,15 @@ output streams:
 
 - `trades.csv`: every execution, including taker/maker identities, price and
   quantity.
-- `ticks.csv`: one market summary row per input operation, including BBO, last
-  trade and cumulative trade counters.
+- `ticks.csv`: one market summary row per input operation, including a
+  multi-level book snapshot, last trade and cumulative trade counters.
 
 The core supports:
 
 - GTC limit orders with price-time FIFO priority;
 - market orders (sweep the opposite side, discard any unfilled remainder);
 - cancel operations resolved through `(account_id, client_order_id)`;
-- BBO snapshots and per-operation market ticks;
+- multi-level book snapshots and per-operation market ticks;
 - a tested pre-trade checker module (cash, base position, position limit,
   duplicate id); integration into the interactive CLI is planned;
 - deterministic tests and CSV-driven regression runs.
@@ -97,9 +97,8 @@ replay-only FTXUI dashboard:
 If the arguments are omitted, it uses `build/ticks.csv` and
 `build/trades.csv`, falling back to the `cpp_*` files when present. The replay
 clock is driven by the trade stream: one frame per trade, mapped to the last
-tick with `seq <= trade.seq`. The current tick format contains only BBO, so
-book levels 2..N are drawn as zero placeholder rows. The depth panel uses a
-central axis: ask bars grow left above it, bid bars grow right below it.
+tick with `seq <= trade.seq`. The depth panel uses a central axis: ask bars
+grow left above it, bid bars grow right below it.
 
 Controls: `SPACE` play/pause, `r` rewind one trade, `R` rewind ten trades,
 `q`/`Escape` quit. The bottom-right panel also provides clickable rewind,
@@ -150,12 +149,13 @@ The trade price is the resting (maker) order price.
 ### Output: `ticks.csv`
 
 ```csv
-seq,bid_price,bid_qty,ask_price,ask_qty,last_price,last_qty,trade_count,volume
-1,9982,1700,0,0,0,0,0,0
+seq,bid5,bid_qty5,bid4,bid_qty4,bid3,bid_qty3,bid2,bid_qty2,bid1,bid_qty1,ask1,ask_qty1,ask2,ask_qty2,ask3,ask_qty3,ask4,ask_qty4,ask5,ask_qty5,last_price,last_qty,trade_count,volume
+1,0,0,0,0,0,0,0,0,9982,1700,0,0,0,0,0,0,0,0,0,0,0,0,0
 ```
 
-A zero price means that side of the book is empty. `trade_count` and `volume`
-are cumulative across the run.
+Bid levels are emitted from the deepest level down to the best bid, then ask
+levels from the best ask upward. A zero price means that level is empty.
+`trade_count` and `volume` are cumulative across the run.
 
 ## 4. Architecture
 
@@ -197,7 +197,7 @@ is the reference for the longer-term vector/OoO schedule.
 | Types and addressing | `src/core/types.hpp`, `src/core/addr.hpp` | fixed-width ids, 64-bit canonical address, id-vol/line-sum/level-sum indexing |
 | Hardware primitives | `src/core/registers.hpp`, `src/core/wire.hpp`, `src/core/RAM.hpp`, `src/core/phase.hpp` | three-phase `prepare/comb/commit` model, double-buffered registers, multi-port RAM, wires |
 | Book metadata | `src/core/pricemeta.hpp`, `src/core/sumcache.hpp` | active-price summaries, best bid/ask, line-sum and level-sum maps |
-| Order book | `src/core/idvol.hpp` | sparse id-vol RAM, line totals, level totals, tail positions, BBO snapshots |
+| Order book | `src/core/idvol.hpp` | sparse id-vol RAM, line totals, level totals, tail positions, multi-level snapshots |
 | Instruction model | `src/core/instructions.hpp`, `src/core/events.hpp` | OP/mOP/uOP records, result bundles, tagged event payloads |
 | Pipeline | `src/core/op.hpp`, `src/core/mop.hpp`, `src/core/uop.hpp` | OP decode, mOP decode, uOP execution and canonical mutation |
 | Composition | `src/core/top.hpp`, `src/engine_top.hpp` | pipeline-only top and full top with id allocation/router |
@@ -253,7 +253,7 @@ Coverage areas include:
 
 - address pack/unpack and cache indexing;
 - id-vol RAM, line sums, level sums, tails and active-price summaries;
-- BBO snapshots and FIFO take semantics;
+- multi-level snapshots and FIFO take semantics;
 - OP/mOP/uOP decoding and event ordering;
 - CSV loading with aliases, defaults and malformed input;
 - CSV output formatting and stream lifecycle errors;

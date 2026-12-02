@@ -38,10 +38,10 @@ TickEvent tick(uint64_t seq, Price_t bid_price, QtySum_t bid_qty,
                Qty_t last_qty, uint64_t trade_count, QtySum_t total_volume) {
     TickEvent ev{};
     ev.seq = seq;
-    ev.bid_price = bid_price;
-    ev.bid_qty = bid_qty;
-    ev.ask_price = ask_price;
-    ev.ask_qty = ask_qty;
+    ev.bid_price[0] = bid_price;
+    ev.bid_qty[0] = bid_qty;
+    ev.ask_price[0] = ask_price;
+    ev.ask_qty[0] = ask_qty;
     ev.last_price = last_price;
     ev.last_qty = last_qty;
     ev.trade_count = trade_count;
@@ -66,19 +66,21 @@ TEST_CASE("csv recorder formats a trade row") {
 TEST_CASE("csv recorder formats a tick row") {
     TickRow row{};
     row.seq = 7;
-    row.bid_price = 10000;
-    row.bid_qty = 12;
-    row.ask_price = 10005;
-    row.ask_qty = 9;
+    row.bid_price[0] = 10000;
+    row.bid_qty[0] = 12;
+    row.ask_price[0] = 10005;
+    row.ask_qty[0] = 9;
     row.last_price = 10000;
     row.last_qty = 5;
     row.trade_count = 3;
     row.total_volume = 42;
-    CHECK(format_tick_row(row) == "7,10000,12,10005,9,10000,5,3,42");
+    CHECK(format_tick_row(row) ==
+          "7,0,0,0,0,0,0,0,0,10000,12,10005,9,0,0,0,0,0,0,0,0,10000,5,3,42");
 
     TickRow empty{};
     empty.seq = 1;
-    CHECK(format_tick_row(empty) == "1,0,0,0,0,0,0,0,0");
+    CHECK(format_tick_row(empty) ==
+          "1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0");
 }
 
 TEST_CASE("trade stream writes a TradeEvent") {
@@ -123,7 +125,18 @@ TEST_CASE("tick stream writes a TickEvent") {
     out.commit();
     out.finish();
 
-    CHECK(read_all(path) == std::string(TickCSVHeader) + "\n1,9999,10,10005,7,10000,5,1,5\n");
+    TickRow expected{};
+    expected.seq = 1;
+    expected.bid_price[0] = 9999;
+    expected.bid_qty[0] = 10;
+    expected.ask_price[0] = 10005;
+    expected.ask_qty[0] = 7;
+    expected.last_price = 10000;
+    expected.last_qty = 5;
+    expected.trade_count = 1;
+    expected.total_volume = 5;
+    CHECK(read_all(path) ==
+          std::string(TickCSVHeader) + "\n" + format_tick_row(expected) + "\n");
 }
 
 TEST_CASE("tick stream writes a batch of TickEvents") {
@@ -140,10 +153,28 @@ TEST_CASE("tick stream writes a batch of TickEvents") {
     out.commit();
     out.finish();
 
+    TickRow first{};
+    first.seq = 1;
+    first.bid_price[0] = 9999;
+    first.bid_qty[0] = 10;
+    first.last_price = 10000;
+    first.last_qty = 5;
+    first.trade_count = 1;
+    first.total_volume = 5;
+
+    TickRow second{};
+    second.seq = 2;
+    second.ask_price[0] = 10005;
+    second.ask_qty[0] = 4;
+    second.last_price = 10003;
+    second.last_qty = 2;
+    second.trade_count = 2;
+    second.total_volume = 7;
+
     const std::string expected =
         std::string(TickCSVHeader) + "\n" +
-        "1,9999,10,0,0,10000,5,1,5\n" +
-        "2,0,0,10005,4,10003,2,2,7\n";
+        format_tick_row(first) + "\n" +
+        format_tick_row(second) + "\n";
     CHECK(read_all(path) == expected);
 }
 

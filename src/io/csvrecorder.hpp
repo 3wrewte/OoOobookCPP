@@ -1,4 +1,5 @@
 #pragma once
+#include <array>
 #include <cstdint>
 #include <fstream>
 #include <stdexcept>
@@ -42,10 +43,10 @@ struct TradeRow {
 
 struct TickRow {
     Seq      seq                    ;
-    Price_t  bid_price              ; // 0 when the bid side is empty
-    QtySum_t bid_qty                ;
-    Price_t  ask_price              ; // 0 when the ask side is empty
-    QtySum_t ask_qty                ;
+    std::array<Price_t , SNAPSHOT_LEVELS> bid_price{}; // 0 when the level is empty
+    std::array<QtySum_t, SNAPSHOT_LEVELS> bid_qty  {};
+    std::array<Price_t , SNAPSHOT_LEVELS> ask_price{};
+    std::array<QtySum_t, SNAPSHOT_LEVELS> ask_qty  {};
     Price_t  last_price             ; // 0 before the first trade
     Qty_t    last_qty               ;
     uint64_t trade_count            ;
@@ -54,8 +55,22 @@ struct TickRow {
 
 inline constexpr const char* TradeCSVHeader =
     "seq,trade_idx,taker_order_id,maker_order_id,taker_side,price,qty";
-inline constexpr const char* TickCSVHeader =
-    "seq,bid_price,bid_qty,ask_price,ask_qty,last_price,last_qty,trade_count,volume";
+
+inline std::string make_tick_csv_header() {
+    std::string header = "seq";
+    for (size_t level = SNAPSHOT_LEVELS; level-- > 0;) {
+        const std::string suffix = std::to_string(level + 1);
+        header += ",bid" + suffix + ",bid_qty" + suffix;
+    }
+    for (size_t level = 0; level < SNAPSHOT_LEVELS; ++level) {
+        const std::string suffix = std::to_string(level + 1);
+        header += ",ask" + suffix + ",ask_qty" + suffix;
+    }
+    header += ",last_price,last_qty,trade_count,volume";
+    return header;
+}
+
+inline const std::string TickCSVHeader = make_tick_csv_header();
 
 inline std::string format_trade_row(const TradeRow& row) {
     std::string line;
@@ -78,16 +93,20 @@ inline std::string format_trade_row(const TradeRow& row) {
 
 inline std::string format_tick_row(const TickRow& row) {
     std::string line;
-    line.reserve(96);
+    line.reserve(256);
     line += std::to_string(row.seq);
-    line += ',';
-    line += std::to_string(row.bid_price);
-    line += ',';
-    line += std::to_string(row.bid_qty);
-    line += ',';
-    line += std::to_string(row.ask_price);
-    line += ',';
-    line += std::to_string(row.ask_qty);
+    for (size_t level = SNAPSHOT_LEVELS; level-- > 0;) {
+        line += ',';
+        line += std::to_string(row.bid_price[level]);
+        line += ',';
+        line += std::to_string(row.bid_qty[level]);
+    }
+    for (size_t level = 0; level < SNAPSHOT_LEVELS; ++level) {
+        line += ',';
+        line += std::to_string(row.ask_price[level]);
+        line += ',';
+        line += std::to_string(row.ask_qty[level]);
+    }
     line += ',';
     line += std::to_string(row.last_price);
     line += ',';

@@ -109,10 +109,10 @@ CanonicalEvent end_ev(OrderID_t id, OpSeq op_seq, OPIssue issue,
 CanonicalBookSnapshot bbo(std::optional<Price_t> bid, QtySum_t bid_qty,
                           std::optional<Price_t> ask, QtySum_t ask_qty) {
     CanonicalBookSnapshot s{};
-    s.bid_price = bid;
-    s.bid_qty   = bid_qty;
-    s.ask_price = ask;
-    s.ask_qty   = ask_qty;
+    s.bid_price[0] = bid;
+    s.bid_qty[0]   = bid_qty;
+    s.ask_price[0] = ask;
+    s.ask_qty[0]   = ask_qty;
     return s;
 }
 
@@ -230,7 +230,7 @@ TEST_CASE("limit fully filled: trade + tick + reply") {
 
     REQUIRE(out.ticks.size() == 1);
     CHECK(out.ticks[0].seq == 1);
-    CHECK(out.ticks[0].bid_price == 99);
+    CHECK(out.ticks[0].bid_price[0] == 99);
     CHECK(out.ticks[0].last_price == 99);
     CHECK(out.ticks[0].last_qty == 5);
     CHECK(out.ticks[0].trade_count == 1);
@@ -244,6 +244,38 @@ TEST_CASE("limit fully filled: trade + tick + reply") {
     CHECK(out.replies[0].filled_qty == 5);
     CHECK(out.replies[0].rested_qty == 0);
     CHECK(out.replies[0].discarded_qty == 0);
+}
+
+TEST_CASE("multi-level snapshot is copied into the tick event") {
+    IDallocator ids;
+    ids.reset();
+    const OP taker = alloc(ids, make_ctx(OPKind::Limit, 20, 10, 120,
+                                           Side_t::Buy, 100, 5));
+
+    CanonicalBookSnapshot snap{};
+    snap.bid_price[0] = 99;
+    snap.bid_qty[0] = 5;
+    snap.bid_price[1] = 98;
+    snap.bid_qty[1] = 3;
+    snap.ask_price[0] = 100;
+    snap.ask_qty[0] = 7;
+    snap.ask_price[1] = 101;
+    snap.ask_qty[1] = 4;
+
+    router r;
+    r.reset();
+    const Routed out = route(r, {end_ev(taker.id, 0, OPIssue::Default, snap)},
+                             ids);
+
+    REQUIRE(out.ticks.size() == 1);
+    CHECK(out.ticks[0].bid_price[0] == 99);
+    CHECK(out.ticks[0].bid_qty[0] == 5);
+    CHECK(out.ticks[0].bid_price[1] == 98);
+    CHECK(out.ticks[0].bid_qty[1] == 3);
+    CHECK(out.ticks[0].ask_price[0] == 100);
+    CHECK(out.ticks[0].ask_qty[0] == 7);
+    CHECK(out.ticks[0].ask_price[1] == 101);
+    CHECK(out.ticks[0].ask_qty[1] == 4);
 }
 
 TEST_CASE("non-crossing limit rests: reply has rested qty") {
@@ -263,7 +295,7 @@ TEST_CASE("non-crossing limit rests: reply has rested qty") {
     CHECK(out.trades.empty());
     REQUIRE(out.ticks.size() == 1);
     CHECK(out.ticks[0].seq == 2);
-    CHECK(out.ticks[0].ask_price == 101);
+    CHECK(out.ticks[0].ask_price[0] == 101);
     CHECK(out.ticks[0].trade_count == 0);
     CHECK(out.ticks[0].total_volume == 0);
 

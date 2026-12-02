@@ -1,9 +1,13 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
+
+#include "core/instructions.hpp"
 
 namespace viz {
 
@@ -14,10 +18,10 @@ using QtySum = std::uint64_t;
 
 struct Tick {
     Seq seq = 0;
-    Price bid_price = 0;
-    QtySum bid_qty = 0;
-    Price ask_price = 0;
-    QtySum ask_qty = 0;
+    std::array<Price, SNAPSHOT_LEVELS> bid_price{};
+    std::array<QtySum, SNAPSHOT_LEVELS> bid_qty{};
+    std::array<Price, SNAPSHOT_LEVELS> ask_price{};
+    std::array<QtySum, SNAPSHOT_LEVELS> ask_qty{};
     Price last_price = 0;
     Qty last_qty = 0;
     std::uint64_t trade_count = 0;

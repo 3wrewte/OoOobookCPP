@@ -191,76 +191,36 @@ inline void IdVolMap::set_meta_head_line(LevelAddr_t level, Pos_t head_line){
 
 inline CanonicalBookSnapshot IdVolMap::get_snapshot(Sym_t sym)
 {
-    std::array <std::optional<Price_t>, SNAPSHOT_LEVELS> bid;
-    std::array <std::optional<Price_t>, SNAPSHOT_LEVELS> ask;
-    bid[0] = meta.best_bid();
-    ask[0] = meta.best_ask();
-    std::array <QtySum_t, SNAPSHOT_LEVELS> bid_qty;
-    std::array <QtySum_t, SNAPSHOT_LEVELS> ask_qty;
-    bid_qty[0] = level_sum.read_single_through(
-        LevelSumCacheIndexing(CanonicalAddrStructured{
-        .sym   = sym            ,
-        .side  = Side_t::Buy    ,
-        .price = bid[0].value_or(0),
-        .pos   = 0
-    }));
-    ask_qty[0] = level_sum.read_single_through(
-        LevelSumCacheIndexing(CanonicalAddrStructured{
-        .sym   = sym            ,
-        .side  = Side_t::Sell   ,
-        .price = ask[0].value_or(0),
-        .pos   = 0
-    }));
-    for(size_t i = 1; i < SNAPSHOT_LEVELS; i++){
-        if(ask[i-1].has_value()){
-            ask[i] = meta.next_ask_after(ask[i-1].value(), Price_max);
-            ask_qty[i] = level_sum.read_single_through(
-                LevelSumCacheIndexing(CanonicalAddrStructured{
-                    .sym   = sym            ,
-                    .side  = Side_t::Sell   ,
-                    .price = ask[i].value_or(0),
-                    .pos   = 0
-            }));
-        }
-        else{
-            ask[i] = std::nullopt;
-            ask_qty[i] = 0;
-        }
+    CanonicalBookSnapshot snapshot{};
 
-        if(bid[i-1].has_value()){
-            bid[i] = meta.next_ask_after(bid[i-1].value(), Price_min);
-            bid_qty[i] = level_sum.read_single_through(
+    std::optional<Price_t> bid = meta.best_bid();
+    std::optional<Price_t> ask = meta.best_ask();
+
+    for (size_t level = 0; level < SNAPSHOT_LEVELS; ++level) {
+        if (bid.has_value()) {
+            snapshot.bid_price[level] = bid.value();
+            snapshot.bid_qty[level] = level_sum.read_single_through(
                 LevelSumCacheIndexing(CanonicalAddrStructured{
                     .sym   = sym            ,
-                    .side  = Side_t::Sell   ,
-                    .price = bid[i].value_or(0),
+                    .side  = Side_t::Buy    ,
+                    .price = bid.value()    ,
                     .pos   = 0
                 }));
+            bid = meta.next_bid_below(bid.value(), Price_min);
         }
-        else{
-            bid[i] = std::nullopt;
-            bid_qty[i] = 0;
+
+        if (ask.has_value()) {
+            snapshot.ask_price[level] = ask.value();
+            snapshot.ask_qty[level] = level_sum.read_single_through(
+                LevelSumCacheIndexing(CanonicalAddrStructured{
+                    .sym   = sym            ,
+                    .side  = Side_t::Sell   ,
+                    .price = ask.value()    ,
+                    .pos   = 0
+                }));
+            ask = meta.next_ask_after(ask.value(), Price_max);
         }
     }
-    /*
-    const std::optional<Price_t> bid = meta.best_bid();
-    const std::optional<Price_t> ask = meta.best_ask();
-    const LevelSumCacheView bid_level = LevelSumCacheIndexing(CanonicalAddrStructured{
-        .sym   = sym            ,
-        .side  = Side_t::Buy    ,
-        .price = bid.value_or(0),
-        .pos   = 0
-    });
-    const LevelSumCacheView ask_level = LevelSumCacheIndexing(CanonicalAddrStructured{
-        .sym   = sym            ,
-        .side  = Side_t::Sell   ,
-        .price = ask.value_or(0),
-        .pos   = 0
-    });
-    return CanonicalBookSnapshot{
-        .bid_price = bid,
-        .ask_price = ask,
-        .bid_qty   = level_sum.read_single_through(bid_level),
-        .ask_qty   = level_sum.read_single_through(ask_level)
-    };*/
+
+    return snapshot;
 }

@@ -112,6 +112,17 @@ std::size_t find_column(const Columns& columns,
     throw std::runtime_error(path + ": missing required column '" + wanted + "'");
 }
 
+std::optional<std::size_t> find_column_optional(
+    const Columns& columns, const std::vector<std::string>& names) {
+    for (const std::string& name : names) {
+        const auto it = columns.find(lower_ascii(name));
+        if (it != columns.end()) {
+            return it->second;
+        }
+    }
+    return std::nullopt;
+}
+
 std::string field_at(const std::vector<std::string>& fields, std::size_t index) {
     return index < fields.size() ? fields[index] : std::string();
 }
@@ -129,14 +140,6 @@ std::vector<Tick> load_ticks(const std::string& path) {
 
     const Columns columns = parse_header(split_csv(line));
     const std::size_t seq_col = find_column(columns, {"seq"}, path);
-    const std::size_t bid_price_col =
-        find_column(columns, {"bid_price", "bid_px", "bid"}, path);
-    const std::size_t bid_qty_col =
-        find_column(columns, {"bid_qty", "bid_size"}, path);
-    const std::size_t ask_price_col =
-        find_column(columns, {"ask_price", "ask_px", "ask"}, path);
-    const std::size_t ask_qty_col =
-        find_column(columns, {"ask_qty", "ask_size"}, path);
     const std::size_t last_price_col =
         find_column(columns, {"last_price", "last_px"}, path);
     const std::size_t last_qty_col =
@@ -145,6 +148,41 @@ std::vector<Tick> load_ticks(const std::string& path) {
         find_column(columns, {"trade_count", "trades"}, path);
     const std::size_t volume_col =
         find_column(columns, {"volume", "total_volume"}, path);
+
+    // Support both the new per-level column names (bid5, bid_qty5, ...,
+    // ask1, ask_qty1, ...) and the old BBO-only names (bid_price, bid_qty,
+    // ...), so old recordings remain replayable.
+    std::array<std::optional<std::size_t>, SNAPSHOT_LEVELS> bid_price_cols;
+    std::array<std::optional<std::size_t>, SNAPSHOT_LEVELS> bid_qty_cols;
+    std::array<std::optional<std::size_t>, SNAPSHOT_LEVELS> ask_price_cols;
+    std::array<std::optional<std::size_t>, SNAPSHOT_LEVELS> ask_qty_cols;
+    for (std::size_t level = 1; level <= SNAPSHOT_LEVELS; ++level) {
+        const std::string suffix = std::to_string(level);
+        std::vector<std::string> bid_names = {
+            "bid" + suffix, "bid_price" + suffix, "bid_px" + suffix};
+        std::vector<std::string> bid_qty_names = {
+            "bid_qty" + suffix, "bid_size" + suffix, "bid_volume" + suffix};
+        std::vector<std::string> ask_names = {
+            "ask" + suffix, "ask_price" + suffix, "ask_px" + suffix};
+        std::vector<std::string> ask_qty_names = {
+            "ask_qty" + suffix, "ask_size" + suffix, "ask_volume" + suffix};
+        if (level == 1) {
+            bid_names.insert(bid_names.end(), {"bid_price", "bid_px", "bid"});
+            bid_qty_names.insert(bid_qty_names.end(),
+                                 {"bid_qty", "bid_size"});
+            ask_names.insert(ask_names.end(), {"ask_price", "ask_px", "ask"});
+            ask_qty_names.insert(ask_qty_names.end(),
+                                 {"ask_qty", "ask_size"});
+        }
+        bid_price_cols[level - 1] = find_column_optional(columns, bid_names);
+        bid_qty_cols[level - 1] = find_column_optional(columns, bid_qty_names);
+        ask_price_cols[level - 1] = find_column_optional(columns, ask_names);
+        ask_qty_cols[level - 1] = find_column_optional(columns, ask_qty_names);
+    }
+    if (!bid_price_cols[0].has_value() || !ask_price_cols[0].has_value()) {
+        throw std::runtime_error(
+            path + ": missing required bid1/ask1 price columns");
+    }
 
     std::vector<Tick> ticks;
     std::size_t line_no = 1;
@@ -156,16 +194,30 @@ std::vector<Tick> load_ticks(const std::string& path) {
         const auto fields = split_csv(line);
         Tick tick;
         tick.seq = parse_u64(field_at(fields, seq_col), "seq", path, line_no);
-        tick.bid_price = static_cast<Price>(
-            parse_u64(field_at(fields, bid_price_col), "bid_price", path,
-                      line_no));
-        tick.bid_qty = parse_u64(field_at(fields, bid_qty_col), "bid_qty",
-                                 path, line_no);
-        tick.ask_price = static_cast<Price>(
-            parse_u64(field_at(fields, ask_price_col), "ask_price", path,
-                      line_no));
-        tick.ask_qty = parse_u64(field_at(fields, ask_qty_col), "ask_qty",
-                                 path, line_no);
+
+        for (std::size_t level = 0; level < SNAPSHOT_LEVELS; ++level) {
+            if (bid_price_cols[level].has_value()) {
+                tick.bid_price[level] = static_cast<Price>(parse_u64(
+                    field_at(fields, *bid_price_cols[level]),
+                    "bid_price", path, line_no));
+            }
+            if (bid_qty_cols[level].has_value()) {
+                tick.bid_qty[level] = parse_u64(
+                    field_at(fields, *bid_qty_cols[level]), "bid_qty", path,
+                    line_no);
+            }
+            if (ask_price_cols[level].has_value()) {
+                tick.ask_price[level] = static_cast<Price>(parse_u64(
+                    field_at(fields, *ask_price_cols[level]),
+                    "ask_price", path, line_no));
+            }
+            if (ask_qty_cols[level].has_value()) {
+                tick.ask_qty[level] = parse_u64(
+                    field_at(fields, *ask_qty_cols[level]), "ask_qty", path,
+                    line_no);
+            }
+        }
+
         tick.last_price = static_cast<Price>(
             parse_u64(field_at(fields, last_price_col), "last_price", path,
                       line_no));

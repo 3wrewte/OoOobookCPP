@@ -76,17 +76,19 @@ struct router{
                 fill_count_ = 0;
                 assert(i.snapshot.has_value());
                 const CanonicalBookSnapshot snapshot = i.snapshot.value();
-                tick_events.push_back(TickEvent {
-                    .seq          = taker.Seq                     ,
-                    .bid_price    = snapshot.bid_price.value_or(0), // 0 when the bid side is empty
-                    .bid_qty      = snapshot.bid_qty              ,
-                    .ask_price    = snapshot.ask_price.value_or(0), // 0 when the ask side is empty
-                    .ask_qty      = snapshot.ask_qty              ,
-                    .last_price   = last_price_                   , // 0 before the first trade
-                    .last_qty     = last_qty_                     ,
-                    .trade_count  = trade_count_                  ,
-                    .total_volume = total_volume_                 ,
-                });
+                TickEvent tick{};
+                tick.seq          = taker.Seq;
+                tick.last_price   = last_price_;   // 0 before the first trade
+                tick.last_qty     = last_qty_;
+                tick.trade_count  = trade_count_;
+                tick.total_volume = total_volume_;
+                for (size_t level = 0; level < SNAPSHOT_LEVELS; ++level) {
+                    tick.bid_price[level] = snapshot.bid_price[level].value_or(0);
+                    tick.bid_qty[level]   = snapshot.bid_qty[level];
+                    tick.ask_price[level] = snapshot.ask_price[level].value_or(0);
+                    tick.ask_qty[level]   = snapshot.ask_qty[level];
+                }
+                tick_events.push_back(tick);
                 const auto order_it = idallocator.map_out.find(i.id);
                 assert (order_it != idallocator.map_out.end()); // since the order is not retired yet, it must exists in map_out
                 const OPcontext &order = order_it->second;
