@@ -93,18 +93,22 @@ g++ -std=c++20 -pedantic-errors -I. -Isrc -Ilibs -Ilibs/doctest src/cli/CSVmain.
 replay-only FTXUI dashboard:
 
 ```bash
-./build/viz --ticks build/cpp_ticks.csv --trades build/cpp_trades.csv --tps 20
+./build/viz --ticks tmp/ticks_v0.csv --trades tmp/trades_v0.csv --tps 1000
 ```
 
 If the arguments are omitted, it uses `build/ticks.csv` and
-`build/trades.csv`, falling back to the `cpp_*` files when present. The replay
+`build/trades.csv`, falling back to the AgentVenue `tmp/ticks_v0.csv` /
+`tmp/trades_v0.csv` pair, then the older `cpp_*` files. The replay
 clock is driven by the trade stream: one frame per trade, mapped to the last
-tick with `seq <= trade.seq`. The depth panel uses a central axis: ask bars
-grow left above it, bid bars grow right below it.
+tick with `seq <= trade.seq`. The top-left panel renders OHLC candles from
+tick mids (green = up, red = down) with a small left-side price axis. The depth panel uses a central axis: ask
+bars grow left above it, bid bars grow right below it; quantity removals leave
+a short yellow ghost segment.
 
 Controls: `SPACE` play/pause, `r` rewind one trade, `R` rewind ten trades,
 `q`/`Escape` quit. The bottom-right panel also provides clickable rewind,
-play/pause, and TPS slider controls. The bottom-left user-order panel is
+play/pause, and a logarithmic TPS slider: one notch doubles (or halves) the
+effective TPS, up to 1,048,576. The bottom-left user-order panel is
 intentionally read-only in replay mode.
 
 ### Live simulator
@@ -125,17 +129,20 @@ Then launch the live UI:
 
 ```bash
 make live
-./build/live --orders build/orders_v0.csv --max-orders 20000 --tps 20 \
+./build/live --orders build/orders_v0.csv --tps 1000 \
     --user-id 9000000 --cash 1000000 --base 100 --limit 200
 ```
 
 The bottom-left panel shows the user's cash, locked balances, base position,
 position limit, open orders, last fill and pre-trade rejection messages. It also
 contains the order-entry form (side, type, price, qty, submit) and a cancel
-field. The bottom-right panel controls the agent-order feed speed and
-play/pause/step; live mode has no rewind. `--market-cap` (default `20000`)
+field. The bottom-right panel controls the logarithmic agent-order feed speed
+(one notch doubles the TPS, up to 1,048,576) and play/pause/step; live mode has
+no rewind. `--market-cap` (default `20000`)
 sets the sweep cap used for the user's market buys so the finite-cash Checker
-does not reserve `Price_max * qty`.
+does not reserve `Price_max * qty`. By default the whole order stream is fed;
+`--max-orders N` is available for a shorter demo. Press `q` or `Escape` to
+quit.
 
 ## 3. CSV Formats
 

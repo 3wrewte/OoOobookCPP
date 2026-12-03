@@ -34,7 +34,9 @@
 #include "bookkeeping/checker.hpp"
 #include "engine_top.hpp"
 #include "io/csvloader.hpp"
+#include "viz/candle_chart.hpp"
 #include "viz/replay.hpp"
+#include "viz/tps_scale.hpp"
 
 namespace {
 
@@ -44,8 +46,6 @@ constexpr int kDepth = static_cast<int>(SNAPSHOT_LEVELS);
 constexpr int kRecentTrades = 4;
 constexpr auto kRenderInterval = std::chrono::milliseconds(33);
 constexpr auto kGhostDuration = std::chrono::milliseconds(550);
-constexpr double kChartRangeScale = 2.0;
-constexpr int kChartTimeScale = 4;
 
 struct Ghost {
     viz::QtySum qty = 0;
@@ -74,6 +74,7 @@ struct LiveState {
     Price_t market_cap = 20000;
 
     int tps = 10;
+    int tps_step = 3;
     bool playing = true;
     bool flow_done = false;
     std::string play_label = "Pause";
@@ -85,6 +86,7 @@ struct LiveState {
     std::vector<viz::Tick> ticks;
     std::deque<TradeEvent> recent_trades;
     std::array<std::map<viz::Price, Ghost>, 2> ghosts;
+    vizui::ChartScale chart_scale;
 
     std::map<ClientOrderId_t, UserOrder> user_orders;
     std::map<ClientOrderId_t, UserOrder> pending_user;
@@ -506,62 +508,26 @@ Element header_bar(const LiveState& state) {
            bold;
 }
 
-Element chart_panel(const LiveState& state) {
-    auto graph_fn = [&state](int width, int height) {
-        std::vector<int> output(static_cast<std::size_t>(std::max(0, width)),
-                                0);
-        if (width <= 0 || height <= 0 || state.ticks.empty()) return output;
-
-        std::vector<double> values;
-        values.reserve(state.ticks.size());
-        double last_valid = 0.0;
-        for (const viz::Tick& tick : state.ticks) {
-            double mid = 0.0;
-            if (tick.bid_price[0] != 0 && tick.ask_price[0] != 0) {
-                mid = 0.5 * (static_cast<double>(tick.bid_price[0]) +
-                             static_cast<double>(tick.ask_price[0]));
-            } else if (tick.last_price != 0) {
-                mid = static_cast<double>(tick.last_price);
-            }
-            if (mid > 0.0) last_valid = mid;
-            if (last_valid > 0.0) values.push_back(last_valid);
+Element chart_panel(LiveState& state) {
+    std::vector<double> prices;
+    const std::size_t first_tick =
+        state.ticks.size() > vizui::kMaxSourceSamples
+            ? state.ticks.size() - vizui::kMaxSourceSamples
+            : 0;
+    prices.reserve(state.ticks.size() - first_tick);
+    double last_valid = 0.0;
+    for (std::size_t i = first_tick; i < state.ticks.size(); ++i) {
+        const viz::Tick& tick = state.ticks[i];
+        double mid = 0.0;
+        if (tick.bid_price[0] != 0 && tick.ask_price[0] != 0) {
+            mid = 0.5 * (static_cast<double>(tick.bid_price[0]) +
+                         static_cast<double>(tick.ask_price[0]));
+        } else if (tick.last_price != 0) {
+            mid = static_cast<double>(tick.last_price);
         }
-        if (values.empty()) return output;
-
-        const std::size_t visible =
-            std::min<std::size_t>(values.size(),
-                                  static_cast<std::size_t>(width) *
-                                      static_cast<std::size_t>(kChartTimeScale));
-        const std::size_t begin = values.size() - visible;
-        const double min_value =
-            *std::min_element(values.begin() + static_cast<std::ptrdiff_t>(begin),
-                              values.end());
-        const double max_value =
-            *std::max_element(values.begin() + static_cast<std::ptrdiff_t>(begin),
-                              values.end());
-        const double span = std::max(1e-9, max_value - min_value);
-        const double mid = 0.5 * (min_value + max_value);
-        const double half_span = 0.5 * span * kChartRangeScale;
-        const double chart_min = mid - half_span;
-        const double chart_span = std::max(1e-9, 2.0 * half_span);
-
-        for (int x = 0; x < width; ++x) {
-            const double t = width == 1
-                                 ? 1.0
-                                 : static_cast<double>(x) /
-                                       static_cast<double>(width - 1);
-            const std::size_t index =
-                begin + static_cast<std::size_t>(
-                            std::llround(t * static_cast<double>(visible - 1)));
-            const double normalized = (values[index] - chart_min) / chart_span;
-            const int y = 1 + static_cast<int>(
-                                  normalized * static_cast<double>(
-                                                   std::max(1, height - 3)));
-            output[static_cast<std::size_t>(x)] =
-                std::clamp(y, 0, height - 1);
-        }
-        return output;
-    };
+        if (mid > 0.0) last_valid = mid;
+        if (last_valid > 0.0) prices.push_back(last_valid);
+    }
 
     Elements trade_line;
     const std::size_t shown = state.recent_trades.size();
@@ -603,7 +569,7 @@ Element chart_panel(const LiveState& state) {
                 text("last " + last) | dim,
             }),
             separator(),
-            graph(graph_fn) | flex | color(Color::CyanLight),
+            vizui::candle_chart(std::move(prices), state.chart_scale) | flex,
             separator(),
             hbox({text("trades:") | dim, hbox(trade_line) | flex}),
         }));
@@ -871,7 +837,8 @@ int main(int argc, char** argv) {
             max_orders = static_cast<std::size_t>(
                 std::stoull(next("--max-orders")));
         } else if (arg == "--tps") {
-            tps = std::max(1, std::min(200, std::atoi(next("--tps").c_str())));
+            tps = std::max(1, std::min(1 << vizui::kTpsMaxStep,
+                                       std::atoi(next("--tps").c_str())));
         } else if (arg == "--user-id") {
             user_id = std::stoull(next("--user-id"));
         } else if (arg == "--cash") {
@@ -895,7 +862,8 @@ int main(int argc, char** argv) {
     LiveState state(orders_path);
     state.user_id = user_id;
     state.max_feed = max_orders;
-    state.tps = tps;
+    state.tps_step = vizui::tps_step_from_value(tps);
+    state.tps = vizui::tps_from_step(state.tps_step);
     state.market_cap = static_cast<Price_t>(
         std::min<std::uint64_t>(market_cap, Price_max));
 
@@ -958,9 +926,20 @@ int main(int argc, char** argv) {
         }
         set_playing(state, !state.playing);
     }, ButtonOption::Ascii());
-    auto speed = Slider("TPS", &state.tps, 1, 200, 1);
+    SliderOption<int> speed_option;
+    speed_option.value = &state.tps_step;
+    speed_option.min = 0;
+    speed_option.max = vizui::kTpsMaxStep;
+    speed_option.increment = 1;
+    speed_option.on_change = [&] {
+        state.tps = vizui::tps_from_step(state.tps_step);
+    };
+    auto speed = Slider(speed_option);
+    auto speed_row = Renderer(speed, [&] {
+        return hbox({text("TPS ") | dim, speed->Render() | flex});
+    });
     auto control_row = Container::Horizontal({back, play});
-    auto controls = Container::Vertical({control_row, speed});
+    auto controls = Container::Vertical({control_row, speed_row});
     auto all = Container::Vertical({user_form, controls});
 
     auto root = Renderer(all, [&] {
@@ -999,7 +978,7 @@ int main(int argc, char** argv) {
             prune_ghosts(state, now);
             return true;
         }
-        if (event == Event::Escape) {
+        if (event == Event::Escape || event == Event::q) {
             screen.Exit();
             return true;
         }
