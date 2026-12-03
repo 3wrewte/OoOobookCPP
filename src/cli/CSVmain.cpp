@@ -1,3 +1,5 @@
+#include <exception>
+#include <iostream>
 #include <string>
 
 #include "engine_top.hpp"
@@ -23,14 +25,10 @@ struct top{
 };
 
 
-int main(int argc, char** argv){
-    std::string orders = "build/orders.csv";
-    std::string trades = "build/trades.csv";
-    std::string ticks  = "build/ticks.csv";
-    if (argc >= 2) orders = argv[1];
-    if (argc >= 3) trades = argv[2];
-    if (argc >= 4) ticks  = argv[3];
+namespace {
 
+int run(const std::string& orders, const std::string& trades,
+        const std::string& ticks) {
     top top_u(orders, trades, ticks);
     top_u.reset();
     while(true){
@@ -44,6 +42,24 @@ int main(int argc, char** argv){
     }
     top_u.finish();
     return 0;
+}
+
+} // namespace
+
+int main(int argc, char** argv){
+    std::string orders = "build/orders.csv";
+    std::string trades = "build/trades.csv";
+    std::string ticks  = "build/ticks.csv";
+    if (argc >= 2) orders = argv[1];
+    if (argc >= 3) trades = argv[2];
+    if (argc >= 4) ticks  = argv[3];
+
+    try {
+        return run(orders, trades, ticks);
+    } catch (const std::exception& error) {
+        std::cerr << "csvmain: " << error.what() << '\n';
+        return 1;
+    }
 }
 
 top::top(std::string orders_path, std::string trades_path, std::string ticks_path)

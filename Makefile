@@ -1,14 +1,14 @@
 CXX      := g++
-CXXFLAGS := -std=c++2c -Wall -Wextra -I. -Ilibs -Ilibs/doctest -Itest -Isrc
+CXXFLAGS := -std=c++20 -pedantic-errors -Wall -Wextra -I. -Ilibs -Ilibs/doctest -Itest -Isrc
 
 TEST_MAIN := test/test_main.cpp
 TEST_SRCS := $(filter-out $(TEST_MAIN), $(wildcard test/*.cpp)) src/viz/replay.cpp
-TEST_HDRS := $(wildcard src/*/*.hpp)
+TEST_HDRS := $(wildcard src/*.hpp src/*/*.hpp)
 
 # ---------------------------------------------------------------------------
 # FTXUI (vendored submodule, compiled as three static libraries).
-# FTXUI is C++17; the visualiser itself is C++20. Keep this separate from the
-# core/test flags, which still use the C++2c flag of the main project.
+# The third-party sources use their own flags; project sources use C++20 with
+# -pedantic-errors.
 # ---------------------------------------------------------------------------
 FTXUI_DIR      := libs/FTXUI
 FTXUI_INC      := -I$(FTXUI_DIR)/include -I$(FTXUI_DIR)/src
@@ -32,14 +32,17 @@ FTXUI_DOM_LIB := $(FTXUI_OBJDIR)/libftxui-dom.a
 FTXUI_COMPONENT_LIB := $(FTXUI_OBJDIR)/libftxui-component.a
 FTXUI_LIBS := $(FTXUI_COMPONENT_LIB) $(FTXUI_DOM_LIB) $(FTXUI_SCREEN_LIB)
 
-VIZ_CXXFLAGS := -std=c++20 -O2 -Wall -Wextra -pthread -Isrc $(FTXUI_INC)
+VIZ_CXXFLAGS := -std=c++20 -pedantic-errors -O2 -Wall -Wextra -pthread -Isrc $(FTXUI_INC)
 VIZ_SRCS := src/viz/main.cpp src/viz/replay.cpp
 LIVE_SRCS := src/viz/live_main.cpp
 VIZ_HDRS := src/viz/replay.hpp $(wildcard src/*.hpp src/*/*.hpp)
 
-.PHONY: all test core viz live clean
+.PHONY: all test core main viz live demo deps clean
 
-all: test core viz live
+all: test main viz live
+
+deps:
+	git submodule update --init --recursive
 
 build/tests: $(TEST_MAIN) $(TEST_SRCS) $(TEST_HDRS)
 	@mkdir -p build
@@ -53,6 +56,12 @@ build/csvmain: src/cli/CSVmain.cpp $(TEST_HDRS)
 	$(CXX) $(CXXFLAGS) src/cli/CSVmain.cpp -o $@
 
 core: build/csvmain
+
+main: build/csvmain
+	@ln -sf build/csvmain main
+
+demo: main
+	./main examples/orders.csv examples/trades.csv examples/ticks.csv
 
 $(FTXUI_OBJDIR)/%.o: $(FTXUI_DIR)/src/ftxui/%.cpp
 	@mkdir -p $(dir $@)
@@ -86,3 +95,4 @@ live: build/live
 
 clean:
 	rm -rf build
+	rm -f main

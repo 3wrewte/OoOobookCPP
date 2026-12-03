@@ -18,9 +18,9 @@ this submission.
 
 ## 1. Application Overview
 
-OoOobookCPP is a complete batch matcher: it loads an order stream from a CSV
-file, matches orders against a persistent limit order book, and writes two
-output streams:
+OoOobookCPP is a complete matcher application: it loads an order stream from
+a CSV file, matches orders against a persistent limit order book, and writes
+two output streams:
 
 - `trades.csv`: every execution, including taker/maker identities, price and
   quantity.
@@ -33,14 +33,18 @@ The core supports:
 - market orders (sweep the opposite side, discard any unfilled remainder);
 - cancel operations resolved through `(account_id, client_order_id)`;
 - multi-level book snapshots and per-operation market ticks;
-- a tested pre-trade checker module (cash, base position, position limit,
-  duplicate id); integration into the interactive CLI is planned;
+- a pre-trade checker (cash, base position, position limit, duplicate id)
+  used by the live simulator;
 - deterministic tests and CSV-driven regression runs.
 
-An interactive terminal visualiser is planned for the demonstration build: live
-order flow, an N-level order book ladder, a trade tape, playback of recorded
-book frames, and an optional user account for manual trading. The current
-submission path is the batch CLI described below.
+The repository also contains an FTXUI terminal application with two modes:
+
+- replay: play, pause, rewind and inspect a recorded `ticks.csv` +
+  `trades.csv` pair;
+- live: feed an order stream into an in-process matcher while a user account
+  submits manual orders through the checker.
+
+The batch CLI remains the reference path for automated comparison and tests.
 
 ## 2. Quick Start
 
@@ -50,9 +54,15 @@ submission path is the batch CLI described below.
   server)
 - `g++` with C++20 support
 - GNU `make`
-- Python 3 (only for the AgentVenue order converter)
-- `libs/doctest` and `libs/FTXUI` git submodules (initialise with
-  `git submodule update --init --recursive`)
+- Python 3 (only for the optional AgentVenue order converter)
+- `libs/doctest` and `libs/FTXUI` git submodules
+
+Initialise the submodules once after cloning:
+
+```bash
+make deps
+# or: git submodule update --init --recursive
+```
 
 ### Build
 
@@ -61,20 +71,28 @@ make
 ```
 
 This builds the test runner, `build/csvmain`, the FTXUI replay visualiser
-`build/viz`, and the live simulator `build/live`.
+`build/viz`, the live simulator `build/live`, and a root-level `main` symlink
+pointing at `build/csvmain`.
 
 ```bash
 make test       # build and run the doctest suite
+make main       # build the batch matcher and create ./main
 make core       # build only build/csvmain
 make viz        # build only the replay visualiser
 make live       # build only the live simulator (FTXUI + Checker)
+make demo       # regenerate examples/trades.csv and examples/ticks.csv
 make clean
 ```
 
+The Makefile uses `-std=c++20 -pedantic-errors` for project code. The vendored
+FTXUI sources are compiled separately with their own flags.
+
 ### Run a batch match
 
+The repository includes a small deterministic demo dataset in `examples/`:
+
 ```bash
-./build/csvmain orders.csv trades.csv ticks.csv
+./main examples/orders.csv examples/trades.csv examples/ticks.csv
 ```
 
 The three arguments are input orders, output trades and output ticks. If they
@@ -93,12 +111,11 @@ g++ -std=c++20 -pedantic-errors -I. -Isrc -Ilibs -Ilibs/doctest src/cli/CSVmain.
 replay-only FTXUI dashboard:
 
 ```bash
-./build/viz --ticks tmp/ticks_v0.csv --trades tmp/trades_v0.csv --tps 1000
+./build/viz --ticks examples/ticks.csv --trades examples/trades.csv --tps 1000
 ```
 
 If the arguments are omitted, it uses `build/ticks.csv` and
-`build/trades.csv`, falling back to the AgentVenue `tmp/ticks_v0.csv` /
-`tmp/trades_v0.csv` pair, then the older `cpp_*` files. The replay
+`build/trades.csv`, falling back to the older local demo files. The replay
 clock is driven by the trade stream: one frame per trade, mapped to the last
 tick with `seq <= trade.seq`. The top-left panel renders OHLC candles from
 tick mids (green = up, red = down) with a small left-side price axis. The depth panel uses a central axis: ask
@@ -113,24 +130,25 @@ intentionally read-only in replay mode.
 
 ### Live simulator
 
-The live simulator feeds a converted AgentVenue venue-0 order log into an
-in-process matcher, while the user submits manual orders through the Checker.
-All agent accounts are registered with unlimited cash/base; only the user
-account has finite cash, base, and position-limit checks.
+The live simulator feeds an order log into an in-process matcher, while the
+user submits manual orders through the Checker. All market participants are
+registered with unlimited cash/base; only the user account has finite cash,
+base, and position-limit checks.
 
-Convert an AgentVenue log first:
+Launch the live UI with the bundled demo stream:
+
+```bash
+make live
+./build/live --orders examples/orders.csv --tps 1000 \
+    --user-id 9000000 --cash 1000000 --base 100 --limit 200
+```
+
+The bundled stream was generated from AgentVenue's venue-0 order log. To use a
+different AgentVenue run, convert it first:
 
 ```bash
 python3 tools/agent_orders_to_core.py tmp/agent_orders.csv \
     build/orders_v0.csv --venue 0
-```
-
-Then launch the live UI:
-
-```bash
-make live
-./build/live --orders build/orders_v0.csv --tps 1000 \
-    --user-id 9000000 --cash 1000000 --base 100 --limit 200
 ```
 
 The bottom-left panel shows the user's cash, locked balances, base position,
@@ -242,21 +260,22 @@ is the reference for the longer-term vector/OoO schedule.
 | Composition | `src/core/top.hpp`, `src/engine_top.hpp` | pipeline-only top and full top with id allocation/router |
 | Bookkeeping | `src/bookkeeping/IDallocator.hpp`, `src/bookkeeping/router.hpp`, `src/bookkeeping/checker.hpp` | external/internal id mapping, event routing, and a tested pre-trade checker module |
 | File I/O | `src/io/csvloader.hpp`, `src/io/csvrecorder.hpp` | orders parser and buffered trade/tick writers |
-| CLI | `src/cli/CSVmain.cpp` | master `main`, tick handshake and output lifecycle |
-| Tests | `test/` | 181 doctest cases covering all modules |
+| CLI and UI | `src/cli/CSVmain.cpp`, `src/viz/main.cpp`, `src/viz/live_main.cpp` | batch main, replay dashboard, live simulator |
+| Replay I/O | `src/viz/replay.hpp`, `src/viz/replay.cpp` | tick/trade CSV loading and tick-to-frame mapping |
+| Tests | `test/` | 187 doctest cases covering all modules |
 | ISA reference | `docs/ISA.md` | address layout and target instruction semantics |
 
 ## 5. Mandatory Requirement Mapping
 
 | Requirement | Implementation |
 | --- | --- |
-| Non-syllabus C++ topic | `std::optional` and `std::variant` are used throughout the public interfaces; template-based hardware primitives (`wire<T>`, `DoubleBufferRegister<T>`, `RAM<T,P,D>`) model RTL registers/RAM. See `LEARNING_MATERIALS.md`. |
+| Non-syllabus C++ topic | `std::optional` and `std::variant` are used throughout the public interfaces; template-based hardware primitives (`wire<T>`, `DoubleBufferRegister<T>`, `RAM<T,P,D>`) model RTL registers/RAM. |
 | Structured data organisation | `std::array` for fixed-width cache lines and ROB slots; `std::unordered_map` for sparse id-vol lines, line sums, level sums and price metadata; `std::queue` for mOP/uOP waves; `std::map` for external-to-internal id mapping. |
-| Dynamic memory management | Dynamic storage is owned through RAII containers (`std::vector`, `std::unordered_map`, `std::queue`, `std::string`), so allocation and release are automatic. The planned visualiser frame cache will make this explicit with `std::unique_ptr<BookFrame[]>`. |
-| File I/O and persistence | `InstructionsFromCSV` loads orders with `std::ifstream`; `TradeStreamToCSV` and `TickStreamToCSV` write buffered output with `std::ofstream` and flush on `finish()`. |
-| Multi-file architecture | The code is split into logical modules under `src/core`, `src/bookkeeping`, `src/io` and `src/cli`, with `src/cli/CSVmain.cpp` as the master translation unit. |
-| Modular functions and modes | The pipeline is split into independent `reset/prepare/commit/comb` modules. The batch CLI supports a configurable input/output path triple; an interactive visualiser with batch/replay/live modes is planned. |
-| Testability | All input is CSV-driven; the matching core has no random behaviour. Tests use fixed seeds for randomised data-structure checks and cover malformed input, boundary values, BBO, trades, cancels and persistent output. |
+| Dynamic memory management | Dynamic storage is owned through RAII containers (`std::vector`, `std::unordered_map`, `std::queue`, `std::deque`, `std::string`). The visualiser also allocates custom FTXUI DOM nodes with `std::make_shared` in `src/viz/candle_chart.hpp`; ownership is released automatically. |
+| File I/O and persistence | `InstructionsFromCSV` loads orders with `std::ifstream`; `TradeStreamToCSV` and `TickStreamToCSV` write buffered output with `std::ofstream` and flush on `finish()`; the replay visualiser reads both streams back from disk. |
+| Multi-file architecture | Core, bookkeeping, I/O, batch CLI and FTXUI visualiser are split under `src/core`, `src/bookkeeping`, `src/io`, `src/cli` and `src/viz`. Template-heavy RTL primitives remain header-only by design. |
+| Modular functions and modes | The pipeline is split into independent `reset/prepare/commit/comb` modules. The application supports batch matching, replay, and live user trading modes. |
+| Testability | All input is CSV-driven; the matching core has no random behaviour. Tests use fixed seeds for randomised data-structure checks and cover malformed input, boundary values, multi-level snapshots, trades, cancels and persistent output. |
 
 ## 6. Chosen Non-Syllabus Topic
 
@@ -271,8 +290,8 @@ type-safe error handling**:
 - Template-based hardware primitives demonstrate compile-time configuration
   and zero-overhead abstraction.
 
-`LEARNING_MATERIALS.md` contains the concept notes, project snippets, design
-trade-offs and exercises for this topic.
+The detailed concept notes, project snippets, design trade-offs and exercises
+for this topic are maintained in the documentation branch of the repository.
 
 ## 7. Testing
 
@@ -283,8 +302,8 @@ make test
 Current result:
 
 ```text
-[doctest] test cases:   181 |   181 passed | 0 failed | 0 skipped
-[doctest] assertions: 78480 | 78480 passed | 0 failed
+[doctest] test cases:   187 |   187 passed | 0 failed | 0 skipped
+[doctest] assertions: 78547 | 78547 passed | 0 failed
 [doctest] Status: SUCCESS!
 ```
 
@@ -299,27 +318,26 @@ Coverage areas include:
 - id allocation, cancel resolution, router replies and checker accounting;
 - randomised reference-model comparisons with fixed seeds.
 
-`libs/doctest/doctest.h` is the only third-party library used by the test
-target (doctest 2.4.11, MIT, header-only). The matching runtime itself has no
-external dependencies.
+The test target uses doctest 2.5.0 (MIT, header-only, vendored as a git
+submodule). The visualiser uses FTXUI (MIT, vendored as a git submodule);
+the matching runtime itself has no external dependencies.
 
-## 8. Development Roadmap
+## 8. Development Status
 
-The following items are part of the final demonstration build and are not yet
-implemented in this initial documentation snapshot:
+The matching core, CSV batch path, replay visualiser and live user-trading
+simulator are implemented. Remaining work is documentation and demonstration
+packaging, maintained in a separate documentation branch:
 
-- interactive FTXUI terminal dashboard with an N-level order book ladder;
-- frame recorder/replay (`book_frames.csv`) for pause/rewind/playback;
-- optional user account with manual orders through the existing `Checker`;
-- split of non-template implementations into `.cpp` translation units;
-- final CS Academy Makefile (`-std=c++20 -pedantic-errors`, `build/main`).
+- team identification and student ID;
+- `LEARNING_MATERIALS.md`, `TESTING_REPORT.md`, `AI_USAGE.md`;
+- final video link;
+- optional split of non-template core modules into additional `.cpp` files.
 
 ## 9. Documents
 
 - [Instruction and address specification](docs/ISA.md)
-- [Self-learned topic notes](LEARNING_MATERIALS.md)
-- Testing report: `TESTING_REPORT.md` (to be added)
-- AI usage log: `AI_USAGE.md` (to be added)
+- Learning materials, testing report and AI usage log are maintained in the
+  repository's documentation branch.
 
 ## 10. Video Demonstration
 
@@ -330,7 +348,7 @@ The final video will show:
 1. a clean build and the batch CSV run;
 2. the interactive order book and trade tape;
 3. a limit order resting, a crossing trade, a cancel and a market sweep;
-4. playback of recorded book frames and save/load persistence;
+4. replay controls and the live user-trading panel;
 5. the non-syllabus C++ features in the source.
 
 ## 11. Provenance

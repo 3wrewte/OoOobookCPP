@@ -2,5 +2,6 @@ build/
 old/
 old
 tmp/
+/main
 *.kdev4
 .kdev4/
